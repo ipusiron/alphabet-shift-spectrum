@@ -128,3 +128,19 @@ test('README files exist for both languages', () => {
   assert.ok(fs.existsSync(path.join(root, 'README.md')));
   assert.ok(fs.existsSync(path.join(root, 'README.en.md')));
 });
+
+test('clearing an imported record also cancels an unfinished read', async () => {
+  const section = script.slice(script.indexOf('let recordVersion'), script.indexOf('function renderDynamicResults'));
+  const appState = {};
+  const api = require('node:vm').runInNewContext(section + '({handleRecordFile, clearImportedRecord})', {
+    appState, Core: { parseAnalysisRecord: record => record }, renderRecordSection() {}
+  });
+  let finish;
+  const file = { size: 2, text: () => new Promise(resolve => { finish = resolve; }) };
+  const pending = api.handleRecordFile({ target: { files: [file] } });
+  api.clearImportedRecord();
+  finish('{}');
+  await pending;
+  assert.equal(appState.importedRecord, null);
+  assert.equal(appState.recordStatusKey, '');
+});

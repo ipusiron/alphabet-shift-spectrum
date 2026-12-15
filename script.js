@@ -655,7 +655,14 @@
     return lines.join('\n');
   }
 
-  async function copyText(text) {
+  let copyVersion = 0;
+  function resetCopy() {
+    copyVersion++;
+    appState.copyStatusKey = '';
+    appState.copyFallbackVisible = false;
+  }
+
+  async function copyText(text, version) {
     if (navigator.clipboard && window.isSecureContext) {
       try {
         await navigator.clipboard.writeText(text);
@@ -665,6 +672,7 @@
       }
     }
 
+    if (version !== copyVersion) return false;
     const buffer = createElement('textarea', 'clipboard-buffer');
     buffer.value = text;
     buffer.setAttribute('readonly', '');
@@ -688,14 +696,16 @@
       : '';
     const fallback = document.getElementById('copy-fallback');
     fallback.hidden = !appState.copyFallbackVisible || appState.analyzedRows.length === 0;
-    if (!fallback.hidden) {
-      document.getElementById('copy-fallback-text').value = buildAnalysisSummaryText();
-    }
+    document.getElementById('copy-fallback-text').value = fallback.hidden ? '' : buildAnalysisSummaryText();
   }
 
   async function handleCopySummary() {
     if (appState.analyzedRows.length === 0) return;
-    const copied = await copyText(buildAnalysisSummaryText());
+    resetCopy();
+    renderCopyControls();
+    const version = copyVersion;
+    const copied = await copyText(buildAnalysisSummaryText(), version);
+    if (version !== copyVersion) return;
     appState.copyStatusKey = copied ? 'copySummarySuccess' : 'copySummaryFailure';
     appState.copyFallbackVisible = !copied;
     renderCopyControls();
@@ -727,7 +737,7 @@
     const canSave = appState.analyzedRows.length > 0
       && isSensitivityConfigValid(readSensitivityInputs());
     saveButton.disabled = !canSave;
-    clearButton.disabled = !appState.importedRecord;
+    clearButton.disabled = !appState.importedRecord && !recordPending;
     status.textContent = appState.recordStatusKey ? t(appState.recordStatusKey) : '';
     status.className = `record-status ${appState.recordStatusKey === 'recordInvalid' || appState.recordStatusKey === 'recordTooLarge' ? 'error' : 'success'}`;
     container.replaceChildren();
@@ -791,28 +801,40 @@
     renderRecordSection();
   }
 
+  let recordVersion = 0;
+  let recordPending = false;
   async function handleRecordFile(event) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const version = ++recordVersion;
+    recordPending = false;
     if (file.size > 1024 * 1024) {
       appState.importedRecord = null;
       appState.recordStatusKey = 'recordTooLarge';
       renderRecordSection();
       return;
     }
+    recordPending = true;
+    appState.importedRecord = null;
+    appState.recordStatusKey = '';
+    renderRecordSection();
     try {
-      const parsed = JSON.parse(await file.text());
-      appState.importedRecord = Core.parseAnalysisRecord(parsed);
+      const text = await file.text();
+      if (version !== recordVersion) return;
+      appState.importedRecord = Core.parseAnalysisRecord(JSON.parse(text));
       appState.recordStatusKey = 'recordLoaded';
     } catch {
-      appState.importedRecord = null;
+      if (version !== recordVersion) return;
       appState.recordStatusKey = 'recordInvalid';
     }
+    recordPending = false;
     renderRecordSection();
   }
 
   function clearImportedRecord() {
+    recordVersion++;
+    recordPending = false;
     appState.importedRecord = null;
     appState.recordStatusKey = '';
     renderRecordSection();
@@ -837,8 +859,7 @@
     appState.normalizedText = '';
     appState.analyzedRows = [];
     appState.thresholdInfo = null;
-    appState.copyStatusKey = '';
-    appState.copyFallbackVisible = false;
+    resetCopy();
     renderDynamicResults();
   }
 
@@ -873,8 +894,7 @@
       thresholdInfo.threshold,
       referenceProfile.frequencies
     );
-    appState.copyStatusKey = '';
-    appState.copyFallbackVisible = false;
+    resetCopy();
     appState.monteCarloResult = null;
     appState.monteCarloStatusKey = '';
     document.getElementById('sensitivity-n').value = String(normalizedText.length);
@@ -1004,6 +1024,7 @@
   }
 
   function switchLanguage() {
+    resetCopy();
     appState.language = appState.language === 'ja' ? 'en' : 'ja';
     storeLanguage(appState.language);
     applyStaticTranslations();
